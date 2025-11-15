@@ -257,16 +257,17 @@ export class MCPSettingsParser extends EventEmitter {
     
     return 'No description available.';
   }
-  
+
   /**
-   * Get description for a tool (synchronous version)
+   * Get description for a tool (synchronous, static descriptions only)
+   * For AI-powered descriptions, use the async version above
    * @param {string} toolName - Tool name
-   * @returns {string} Tool description
+   * @returns {string} Tool description from static database
    */
-  getToolDescription(toolName) {
+  getToolDescriptionSync(toolName) {
     return this.toolDescriptions[toolName] || 'No description available.';
   }
-  
+
   /**
    * Extract server and tool information from MCP settings with AI assistance
    * @param {Object} mcpSettings - Parsed MCP settings object

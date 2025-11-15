@@ -17,6 +17,39 @@ describe('MCPSettingsParser', () => {
     parser = new MCPSettingsParser(testConfig);
   });
 
+  describe('Duplicate Method Bug Fix', () => {
+    beforeEach(() => {
+      parser.toolDescriptions = {
+        'test_tool': 'Test tool description'
+      };
+    });
+
+    it('should have both sync and async getToolDescription methods', () => {
+      expect(typeof parser.getToolDescriptionSync).toBe('function');
+      expect(typeof parser.getToolDescription).toBe('function');
+    });
+
+    it('should return correct description from sync method', () => {
+      const result = parser.getToolDescriptionSync('test_tool');
+      expect(result).toBe('Test tool description');
+    });
+
+    it('should return "No description available" for unknown tools (sync)', () => {
+      const result = parser.getToolDescriptionSync('unknown_tool');
+      expect(result).toBe('No description available.');
+    });
+
+    it('should return correct description from async method', async () => {
+      const result = await parser.getToolDescription('test_tool');
+      expect(result).toBe('Test tool description');
+    });
+
+    it('should return "No description available" for unknown tools (async)', async () => {
+      const result = await parser.getToolDescription('unknown_tool');
+      expect(result).toBe('No description available.');
+    });
+  });
+
   describe('Tool Descriptions', () => {
     beforeEach(() => {
       // Mock the loadToolDescriptions method to set some test descriptions

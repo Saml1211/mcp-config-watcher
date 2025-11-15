@@ -2,9 +2,24 @@ import { EventEmitter } from 'events';
 import { spawn } from 'child_process';
 import { setTimeout as setTimeoutPromise } from 'timers/promises';
 
+// Constants for MCP tool discovery
+const DEFAULT_DISCOVERY_TIMEOUT = 10000; // 10 seconds
+const STDIN_WRITE_DELAY = 500; // milliseconds
+const DISCOVERY_ENV_VARS = {
+  MCP_LIST_FUNCTIONS: 'true',
+  MCP_DISCOVERY_MODE: 'true',
+  MCP_REQUIRE_DESCRIPTIONS: 'true',
+  MCP_LIST_TOOLS: 'true',
+  FUNCTIONS_DISCOVERY: 'true',
+  NODE_ENV: 'discovery'
+};
+const DISCOVERY_CLI_ARGS = ['--list-functions', '--discovery'];
+const JSON_RPC_VERSION = '2.0';
+const JSON_RPC_METHOD = 'tools/list';
+
 /**
  * MCP Direct Tool Discovery
- * 
+ *
  * This class handles direct discovery of tools from MCP servers by
  * launching the server and extracting the tool information from the output.
  */
@@ -67,23 +82,13 @@ export class MCPToolDiscovery extends EventEmitter {
    */
   async queryServerForTools(command, args, env) {
     return new Promise((resolve, reject) => {
-      // Merge process.env with the provided env
-      const processEnv = { ...process.env, ...env };
-      
-      // Add environment variables to signal tool discovery mode
-      // Using multiple standard environment variables to maximize compatibility
-      processEnv.MCP_LIST_FUNCTIONS = 'true';
-      processEnv.MCP_DISCOVERY_MODE = 'true';
-      processEnv.MCP_REQUIRE_DESCRIPTIONS = 'true';
-      processEnv.MCP_LIST_TOOLS = 'true';  // Alternative naming
-      processEnv.FUNCTIONS_DISCOVERY = 'true';  // Alternative naming
-      processEnv.NODE_ENV = 'discovery';  // Some servers check NODE_ENV
-      
+      // Merge process.env with the provided env and discovery environment variables
+      const processEnv = { ...process.env, ...env, ...DISCOVERY_ENV_VARS };
+
       // Add specific CLI arguments for discovery if none are provided
       let discoveryArgs = [...args];
       if (args.length === 0) {
-        // Add standard discovery arguments that many MCP servers understand
-        discoveryArgs = ['--list-functions', '--discovery'];
+        discoveryArgs = DISCOVERY_CLI_ARGS;
       }
       
       // Log the command for debugging
@@ -101,12 +106,12 @@ export class MCPToolDiscovery extends EventEmitter {
       // Send JSON-RPC request for tool listing once the process is ready
       // Standard MCP protocol requires a JSON-RPC 2.0 request
       const jsonRpcRequest = JSON.stringify({
-        jsonrpc: '2.0',
+        jsonrpc: JSON_RPC_VERSION,
         id: 1,
-        method: 'tools/list',
+        method: JSON_RPC_METHOD,
         params: {}
       }) + '\n';
-      
+
       // Allow process to start up
       setTimeout(() => {
         try {
@@ -118,7 +123,7 @@ export class MCPToolDiscovery extends EventEmitter {
         } catch (error) {
           this.emit('debug', `Failed to write to stdin: ${error.message}`);
         }
-      }, 500);
+      }, STDIN_WRITE_DELAY);
       
       // Collect stdout
       childProcess.stdout.on('data', (data) => {
@@ -176,7 +181,7 @@ export class MCPToolDiscovery extends EventEmitter {
       });
       
       // Set a timeout to kill the process if it runs too long
-      const timeout = this.config.discovery?.timeout || 10000; // Default 10 seconds
+      const timeout = this.config.discovery?.timeout || DEFAULT_DISCOVERY_TIMEOUT;
       setTimeoutPromise(timeout).then(() => {
         if (!childProcess.killed) {
           childProcess.kill();
@@ -190,211 +195,237 @@ export class MCPToolDiscovery extends EventEmitter {
   }
 
   /**
+   * Extract tools from JSON-RPC 2.0 format responses
+   * @param {string} output - Server output
+   * @returns {string[]} Array of tool names
+   * @private
+   */
+  extractFromJsonRpc(output) {
+    const tools = [];
+
+    try {
+      // Find JSON-RPC responses in the output
+      const rpcMatches = output.match(/\{[\s\S]*?"jsonrpc"\s*:\s*"2.0"[\s\S]*?\}/g);
+
+      if (rpcMatches && rpcMatches.length > 0) {
+        for (const rpcMatch of rpcMatches) {
+          try {
+            const rpcResponse = JSON.parse(rpcMatch);
+
+            // Check if this is a successful tools/list response
+            if (rpcResponse.result && rpcResponse.result.tools && Array.isArray(rpcResponse.result.tools)) {
+              for (const tool of rpcResponse.result.tools) {
+                if (tool && tool.name) {
+                  tools.push(tool.name);
+                }
+              }
+
+              if (tools.length > 0) {
+                this.emit('debug', `Found ${tools.length} tools in JSON-RPC response`);
+                return tools;
+              }
+            }
+          } catch (err) {
+            // Continue to next match if parsing fails
+          }
+        }
+      }
+    } catch (error) {
+      this.emit('debug', `JSON-RPC format parsing error: ${error.message}`);
+    }
+
+    return tools;
+  }
+
+  /**
+   * Extract tools from OpenAI function calling format
+   * @param {string} output - Server output
+   * @returns {string[]} Array of tool names
+   * @private
+   */
+  extractFromOpenAI(output) {
+    const tools = [];
+
+    try {
+      const jsonMatches = output.match(/\{[\s\S]*?\}/g);
+
+      if (jsonMatches && jsonMatches.length > 0) {
+        for (const jsonMatch of jsonMatches) {
+          try {
+            const parsedJson = JSON.parse(jsonMatch);
+
+            // Check for functions array (OpenAI format)
+            if (parsedJson.functions && Array.isArray(parsedJson.functions)) {
+              for (const func of parsedJson.functions) {
+                if (func && func.name) {
+                  tools.push(func.name);
+                }
+              }
+
+              if (tools.length > 0) {
+                this.emit('debug', `Found ${tools.length} tools using OpenAI format`);
+                return tools;
+              }
+            }
+
+            // Check for tools array (alternative format)
+            if (parsedJson.tools && Array.isArray(parsedJson.tools)) {
+              for (const tool of parsedJson.tools) {
+                if (tool && tool.name) {
+                  tools.push(tool.name);
+                }
+              }
+
+              if (tools.length > 0) {
+                this.emit('debug', `Found ${tools.length} tools using tools array format`);
+                return tools;
+              }
+            }
+
+            // Check for single function object (simplified format)
+            if (parsedJson.name && typeof parsedJson.name === 'string') {
+              tools.push(parsedJson.name);
+              this.emit('debug', `Found function using single object format: ${parsedJson.name}`);
+            }
+          } catch (err) {
+            // Continue to next match if this one fails
+          }
+        }
+      }
+    } catch (error) {
+      this.emit('debug', `OpenAI format parsing error: ${error.message}`);
+    }
+
+    return tools;
+  }
+
+  /**
+   * Extract tools from line-by-line parsing and pattern matching
+   * @param {string} output - Server output
+   * @returns {string[]} Array of tool names
+   * @private
+   */
+  extractFromLineByLine(output) {
+    const tools = [];
+
+    try {
+      // Pattern 1: Line-by-line search for tool names in JSON format
+      const lines = output.split('\n');
+      let foundTools = 0;
+
+      for (const line of lines) {
+        if (line.includes('"name"') || line.includes("'name'")) {
+          try {
+            const lineData = JSON.parse(line);
+            if (lineData.name) {
+              tools.push(lineData.name);
+              foundTools++;
+            }
+          } catch (error) {
+            // Try to extract just the name field using regex
+            const nameMatch = /["']name["']\s*:\s*["']([^"']+)["']/i.exec(line);
+            if (nameMatch && nameMatch[1]) {
+              tools.push(nameMatch[1]);
+              foundTools++;
+            }
+          }
+        }
+      }
+
+      if (foundTools > 0) {
+        this.emit('debug', `Found ${foundTools} tools using line-by-line search`);
+        return tools;
+      }
+
+      // Pattern 2: Look for function-like declarations
+      const functionDeclarations = output.match(/["']?function["']?\s*:\s*["']?([a-zA-Z0-9_]+)["']?/gi);
+      if (functionDeclarations) {
+        for (const declaration of functionDeclarations) {
+          const match = /["']?function["']?\s*:\s*["']?([a-zA-Z0-9_]+)["']?/i.exec(declaration);
+          if (match && match[1]) {
+            tools.push(match[1]);
+          }
+        }
+      }
+
+      // Look for "name: value" pairs
+      const nameValueRegex = /["']?name["']?\s*:\s*["']?([^"',\n]+)["']?/gi;
+      let match;
+      while ((match = nameValueRegex.exec(output)) !== null) {
+        if (match[1] && !tools.includes(match[1])) {
+          tools.push(match[1]);
+        }
+      }
+
+      if (tools.length > 0) {
+        this.emit('debug', `Found ${tools.length} tools using function/name declaration pattern`);
+        return tools;
+      }
+
+      // Pattern 3: If we still don't have tools, look for tool-like identifiers
+      const toolRegex = /\b([a-zA-Z]\w+_[a-zA-Z]\w*)\b/g;
+      let toolMatch;
+      let foundToolsPattern3 = 0;
+
+      while ((toolMatch = toolRegex.exec(output)) !== null) {
+        const toolName = toolMatch[1];
+        // Only add if it looks like a valid tool name (contains underscore, not JavaScript keyword)
+        if (toolName.includes('_') && !tools.includes(toolName)) {
+          tools.push(toolName);
+          foundToolsPattern3++;
+        }
+      }
+
+      if (foundToolsPattern3 > 0) {
+        this.emit('debug', `Found ${foundToolsPattern3} potential tools using pattern matching`);
+      }
+    } catch (error) {
+      this.emit('debug', `Line-by-line search error: ${error.message}`);
+    }
+
+    return tools;
+  }
+
+  /**
    * Extract tool names from server output
    * @param {string} output - Server output
    * @returns {string[]} Array of tool names
    * @private
    */
   extractToolsFromOutput(output) {
-    const tools = [];
-    
     try {
       // Check if output is empty
       if (!output.trim()) {
         this.emit('warning', 'Server output is empty');
-        return tools;
+        return [];
       }
-      
-      // Try different patterns to extract tool information
-      
-      // Pattern 0: Standard JSON-RPC response (highest priority)
-      try {
-        // Find JSON-RPC responses in the output
-        // Look for complete JSON objects that match the JSON-RPC 2.0 format
-        const rpcMatches = output.match(/\{[\s\S]*?"jsonrpc"\s*:\s*"2.0"[\s\S]*?\}/g);
-        
-        if (rpcMatches && rpcMatches.length > 0) {
-          // Process each matching JSON-RPC response
-          for (const rpcMatch of rpcMatches) {
-            try {
-              const rpcResponse = JSON.parse(rpcMatch);
-              
-              // Check if this is a successful tools/list response
-              if (rpcResponse.result && rpcResponse.result.tools && Array.isArray(rpcResponse.result.tools)) {
-                for (const tool of rpcResponse.result.tools) {
-                  if (tool && tool.name) {
-                    tools.push(tool.name);
-                  }
-                }
-                
-                if (tools.length > 0) {
-                  this.emit('debug', `Found ${tools.length} tools in JSON-RPC response`);
-                  return tools;
-                }
-              }
-            } catch (err) {
-              // Continue to next match if parsing fails
-            }
-          }
-        }
-      } catch (error) {
-        this.emit('debug', `JSON-RPC format parsing error: ${error.message}`);
+
+      // Try extraction methods in order of preference
+      // 1. JSON-RPC 2.0 format (highest priority, standard MCP protocol)
+      let tools = this.extractFromJsonRpc(output);
+      if (tools.length > 0) {
+        return [...new Set(tools)];
       }
-      
-      // Pattern 1: Standard OpenAI format - Look for JSON objects with functions array
-      try {
-        // Find all JSON objects in the output (even across multiple lines)
-        const jsonMatches = output.match(/\{[\s\S]*?\}/g);
-        
-        if (jsonMatches && jsonMatches.length > 0) {
-          for (const jsonMatch of jsonMatches) {
-            try {
-              // Try to parse the JSON
-              const parsedJson = JSON.parse(jsonMatch);
-              
-              // Check for functions array (OpenAI format)
-              if (parsedJson.functions && Array.isArray(parsedJson.functions)) {
-                for (const func of parsedJson.functions) {
-                  if (func && func.name) {
-                    tools.push(func.name);
-                  }
-                }
-                
-                if (tools.length > 0) {
-                  this.emit('debug', `Found ${tools.length} tools using OpenAI format`);
-                  return tools;
-                }
-              }
-              
-              // Check for tools array (alternative format)
-              if (parsedJson.tools && Array.isArray(parsedJson.tools)) {
-                for (const tool of parsedJson.tools) {
-                  if (tool && tool.name) {
-                    tools.push(tool.name);
-                  }
-                }
-                
-                if (tools.length > 0) {
-                  this.emit('debug', `Found ${tools.length} tools using tools array format`);
-                  return tools;
-                }
-              }
-              
-              // Check for single function object (simplified format)
-              if (parsedJson.name && typeof parsedJson.name === 'string') {
-                tools.push(parsedJson.name);
-                this.emit('debug', `Found function using single object format: ${parsedJson.name}`);
-              }
-            } catch (err) {
-              // Continue to next match if this one fails
-            }
-          }
-        }
-      } catch (error) {
-        this.emit('debug', `OpenAI format parsing error: ${error.message}`);
+
+      // 2. OpenAI function calling format
+      tools = this.extractFromOpenAI(output);
+      if (tools.length > 0) {
+        return [...new Set(tools)];
       }
-      
-      // Pattern 2: Line-by-line search for tool names in JSON format
-      if (tools.length === 0) {
-        try {
-          const lines = output.split('\n');
-          let foundTools = 0;
-          
-          for (const line of lines) {
-            // Look for lines that might contain tool names
-            if (line.includes('"name"') || line.includes("'name'")) {
-              try {
-                // Try to parse the line as JSON
-                const lineData = JSON.parse(line);
-                if (lineData.name) {
-                  tools.push(lineData.name);
-                  foundTools++;
-                }
-              } catch (error) {
-                // Try to extract just the name field using regex
-                const nameMatch = /["']name["']\s*:\s*["']([^"']+)["']/i.exec(line);
-                if (nameMatch && nameMatch[1]) {
-                  tools.push(nameMatch[1]);
-                  foundTools++;
-                }
-              }
-            }
-          }
-          
-          if (foundTools > 0) {
-            this.emit('debug', `Found ${foundTools} tools using line-by-line search`);
-          }
-        } catch (error) {
-          this.emit('debug', `Line-by-line search error: ${error.message}`);
-        }
+
+      // 3. Line-by-line parsing and pattern matching
+      tools = this.extractFromLineByLine(output);
+      if (tools.length > 0) {
+        return [...new Set(tools)];
       }
-      
-      // Pattern 3: Look for function-like declarations
-      if (tools.length === 0) {
-        try {
-          // Look for patterns like "function: name" or "name: function_name"
-          const functionDeclarations = output.match(/["']?function["']?\s*:\s*["']?([a-zA-Z0-9_]+)["']?/gi);
-          if (functionDeclarations) {
-            for (const declaration of functionDeclarations) {
-              const match = /["']?function["']?\s*:\s*["']?([a-zA-Z0-9_]+)["']?/i.exec(declaration);
-              if (match && match[1]) {
-                tools.push(match[1]);
-              }
-            }
-          }
-          
-          // Look for "name: value" pairs
-          const nameValueRegex = /["']?name["']?\s*:\s*["']?([^"',\n]+)["']?/gi;
-          let match;
-          while ((match = nameValueRegex.exec(output)) !== null) {
-            if (match[1] && !tools.includes(match[1])) {
-              tools.push(match[1]);
-            }
-          }
-          
-          if (tools.length > 0) {
-            this.emit('debug', `Found ${tools.length} tools using function/name declaration pattern`);
-          }
-        } catch (error) {
-          this.emit('debug', `Function declaration pattern error: ${error.message}`);
-        }
-      }
-      
-      // Pattern 4: If we still don't have tools, look for any words that might be tool names
-      if (tools.length === 0) {
-        try {
-          // Look for patterns like function_name or tool_name (containing underscores)
-          const toolRegex = /\b([a-zA-Z]\w+_[a-zA-Z]\w*)\b/g;
-          let match;
-          let foundTools = 0;
-          
-          while ((match = toolRegex.exec(output)) !== null) {
-            const toolName = match[1];
-            // Only add if it looks like a valid tool name (contains underscore, not JavaScript keyword)
-            if (toolName.includes('_') && !tools.includes(toolName)) {
-              tools.push(toolName);
-              foundTools++;
-            }
-          }
-          
-          if (foundTools > 0) {
-            this.emit('debug', `Found ${foundTools} potential tools using pattern 4`);
-          }
-        } catch (error) {
-          this.emit('debug', `Pattern 4 error: ${error.message}`);
-        }
-      }
-      
-      // Log the raw output for debugging if no tools were found
-      if (tools.length === 0) {
-        this.emit('debug', `No tools found. Raw output (first 500 chars): ${output.substring(0, 500)}`);
-      }
+
+      // No tools found
+      this.emit('debug', `No tools found. Raw output (first 500 chars): ${output.substring(0, 500)}`);
+      return [];
     } catch (error) {
       this.emit('warning', `Failed to parse server output: ${error.message}`);
+      return [];
     }
-    
-    // Return unique tools
-    return [...new Set(tools)];
   }
 
   /**

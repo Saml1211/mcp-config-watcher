@@ -2,6 +2,11 @@ import fs from 'fs-extra';
 import path from 'path';
 import { EventEmitter } from 'events';
 
+// Constants
+const COMMON_TOOL_PREFIXES = ['get_', 'create_', 'update_', 'delete_', 'search_', 'list_'];
+const SENSITIVE_ENV_KEYWORDS = ['key', 'token', 'secret', 'password'];
+const ENV_VAR_MASK = '********';
+
 /**
  * Markdown generator class
  * Generates markdown documentation for MCP servers and tools
@@ -262,15 +267,12 @@ export class MDGenerator extends EventEmitter {
         
         // Generate a list of likely tools based on the server name
         const likelyTools = [];
-        
-        // Common prefixes for tools
-        const commonPrefixes = ['get_', 'create_', 'update_', 'delete_', 'search_', 'list_'];
-        
+
         // Add a generic tool based on the server name
         likelyTools.push(`${serverName}_tool`);
-        
+
         // Add some common operations with the server name
-        for (const prefix of commonPrefixes) {
+        for (const prefix of COMMON_TOOL_PREFIXES) {
           likelyTools.push(`${prefix}${serverName}`);
         }
         
@@ -286,7 +288,7 @@ export class MDGenerator extends EventEmitter {
       
       // Generate tool entries
       for (const toolName of serverTools) {
-        const description = this.parser.getToolDescription(toolName);
+        const description = this.parser.getToolDescriptionSync(toolName);
         const isAutoApproved = autoApproveTools.includes(toolName);
         
         if (isAutoApproved) {
@@ -315,13 +317,9 @@ export class MDGenerator extends EventEmitter {
           content += `- **Environment Variables**: `;
           const envVars = Object.keys(serverConfig.env).map(key => {
             // Mask potential API keys and tokens for security
-            if (key.toLowerCase().includes('key') || 
-                key.toLowerCase().includes('token') || 
-                key.toLowerCase().includes('secret') || 
-                key.toLowerCase().includes('password')) {
-              return `${key}=********`;
-            }
-            return `${key}=${serverConfig.env[key]}`;
+            const keyLower = key.toLowerCase();
+            const isSensitive = SENSITIVE_ENV_KEYWORDS.some(keyword => keyLower.includes(keyword));
+            return isSensitive ? `${key}=${ENV_VAR_MASK}` : `${key}=${serverConfig.env[key]}`;
           });
           content += `\`${envVars.join(', ')}\`\n`;
         }

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MCP Config Watcher</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="title">MCP Config Watcher</div>
+      <div style="display: flex; align-items: center;">
+        <button id="theme-toggle" class="primary" style="margin-right: 10px; display: inline-block; visibility: visible;">
+          🌓 Toggle Theme
+        </button>
+        <div id="connection-status">Connecting...</div>
+      </div>
+    </div>
+
+    <div class="dashboard">
+      <div class="left-column">
+        <div class="card">
+          <div class="card-title">Logs</div>
+          <div id="logs" class="logs"></div>
+          <div class="log-actions">
+            <button id="clear-logs" class="danger">Clear Logs</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="right-column">
+        <div class="card">
+          <div class="card-title">Status</div>
+          <div id="status-indicator" class="status-indicator stopped"></div>
+          <span id="status-text">Stopped</span>
+
+          <div class="status-details">
+            <p><strong>Settings File:</strong> <span id="settings-path"></span></p>
+            <p><strong>Markdown File:</strong> <span id="markdown-path"></span></p>
+            <p><strong>Last Update:</strong> <span id="last-update">Never</span></p>
+          </div>
+
+          <div class="button-group">
+            <button id="start-button" class="success">Start Watcher</button>
+            <button id="stop-button" class="danger" disabled>Stop Watcher</button>
+            <button id="update-button" class="primary">Force Update</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Configuration</div>
+          <form id="config-form">
+            <div class="form-group">
+              <label for="settings-path-input">Settings File Path:</label>
+              <input type="text" id="settings-path-input"
+                     class="form-control"
+                     required
+                     pattern=".*\.json$">
+              <div class="invalid-feedback">Valid JSON file path required</div>
+            </div>
+
+            <div class="form-group">
+              <label for="markdown-path-input">Markdown Output Path:</label>
+              <input type="text" id="markdown-path-input"
+                     class="form-control"
+                     required
+                     pattern=".*\.md$">
+              <div class="invalid-feedback">Valid Markdown file path required</div>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="primary">
+                Update Configuration
+              </button>
+              <div id="config-feedback" class="feedback" style="display: none;"></div>
+            </div>
+          </form>
+        </div>
+
+        <div class="card information">
+          <div class="card-title">Information</div>
+          <p>This dashboard allows you to control the MCP Config Watcher service that monitors your MCP settings file and automatically updates the markdown documentation.</p>
+          <p><strong>CLI Commands:</strong></p>
+          <ul>
+            <li><code>mcp-watcher start</code> - Start the watcher</li>
+            <li><code>mcp-watcher stop</code> - Stop the watcher</li>
+            <li><code>mcp-watcher status</code> - Check status</li>
+            <li><code>mcp-watcher update</code> - Force update</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

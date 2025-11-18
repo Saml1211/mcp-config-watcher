@@ -206,34 +206,6 @@ export class MCPConfigWatcher extends EventEmitter {
       return false;
     }
   }
-  
-  /**
-   * Performs an operation with retries using exponential backoff
-   * @param {Function} operation - Function to retry
-   * @param {number} maxRetries - Maximum number of retries
-   * @param {string} operationName - Name of the operation for logging
-   * @returns {Promise<any>} Result of the operation
-   * @private
-   */
-  async withRetry(operation, maxRetries = 3, operationName = 'operation') {
-    let attempts = 0;
-    
-    while (attempts < maxRetries) {
-      try {
-        attempts++;
-        return await operation();
-      } catch (error) {
-        if (attempts >= maxRetries) {
-          throw error;
-        }
-        
-        this.emit('warning', `Retry attempt ${attempts} for ${operationName}: ${error.message}`);
-        
-        // Exponential backoff (100ms, 200ms, 400ms, etc.)
-        await new Promise(resolve => setTimeout(resolve, 100 * Math.pow(2, attempts)));
-      }
-    }
-  }
 }
 
 export default MCPConfigWatcher;

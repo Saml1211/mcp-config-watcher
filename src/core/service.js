@@ -24,12 +24,20 @@ export class MCPWatcherService extends EventEmitter {
     
     // Setup event handlers
     this.setupEventHandlers();
-    
-    // Set default event handlers for unhandled errors
+  }
+
+  /**
+   * Enable global process error handlers (optional)
+   * WARNING: This attaches handlers to process-level events which may conflict
+   * with other parts of your application. Only enable if you want the service
+   * to handle all unhandled rejections and uncaught exceptions globally.
+   * @returns {void}
+   */
+  enableGlobalErrorHandlers() {
     process.on('unhandledRejection', (reason, promise) => {
       this.emit('error', `Unhandled Promise Rejection: ${reason}`);
     });
-    
+
     process.on('uncaughtException', (error) => {
       this.emit('error', `Uncaught Exception: ${error.message}`);
     });
@@ -187,13 +195,31 @@ export class MCPWatcherService extends EventEmitter {
    */
   async updateConfig(configUpdate) {
     try {
-      // Validate file paths
-      if (configUpdate.settingsPath && path.extname(configUpdate.settingsPath).toLowerCase() !== '.json') {
-        throw new Error('Settings path must be a JSON file');
+      // Validate input
+      if (!configUpdate || typeof configUpdate !== 'object') {
+        throw new Error('Configuration update must be an object');
       }
-      
-      if (configUpdate.markdownPath && path.extname(configUpdate.markdownPath).toLowerCase() !== '.md') {
-        throw new Error('Markdown path must be a Markdown file');
+
+      // Validate settings path
+      if (configUpdate.settingsPath !== undefined) {
+        if (typeof configUpdate.settingsPath !== 'string' || !configUpdate.settingsPath.trim()) {
+          throw new Error('Settings path must be a non-empty string');
+        }
+
+        if (path.extname(configUpdate.settingsPath).toLowerCase() !== '.json') {
+          throw new Error('Settings path must be a JSON file');
+        }
+      }
+
+      // Validate markdown path
+      if (configUpdate.markdownPath !== undefined) {
+        if (typeof configUpdate.markdownPath !== 'string' || !configUpdate.markdownPath.trim()) {
+          throw new Error('Markdown path must be a non-empty string');
+        }
+
+        if (path.extname(configUpdate.markdownPath).toLowerCase() !== '.md') {
+          throw new Error('Markdown path must be a Markdown file');
+        }
       }
       
       // Update configuration paths

@@ -24,16 +24,7 @@ export async function loadConfig(configPath = DEFAULT_CONFIG_PATH) {
       return getDefaultConfig();
     }
     
-    let configFile = await fs.readFile(configPath, 'utf8');
-    
-    // Pre-process the YAML content on Windows to handle backslashes in paths
-    // by converting them to forward slashes temporarily for YAML parsing
-    if (process.platform === 'win32') {
-      // Use regex with negative lookahead to escape backslashes that aren't already escaped
-      // This modifies only actual Windows path backslashes while preserving YAML escapes
-      configFile = configFile.replace(/\\(?!\\)/g, '\\\\');
-    }
-    
+    const configFile = await fs.readFile(configPath, 'utf8');
     const config = YAML.parse(configFile);
     
     // Normalize paths in the loaded config to ensure they use proper platform-specific separators
@@ -63,50 +54,30 @@ export async function loadConfig(configPath = DEFAULT_CONFIG_PATH) {
  */
 export async function saveConfig(config, configPath = DEFAULT_CONFIG_PATH) {
   try {
-    // Ensure paths are properly quoted to handle spaces
-    // Create a clean config object to avoid any reference issues
-    const configToSave = JSON.parse(JSON.stringify({
+    // Create a clean config object
+    const configToSave = {
       paths: {
-        settings: config.paths.settings,
-        markdown: config.paths.markdown
+        settings: path.normalize(config.paths.settings),
+        markdown: path.normalize(config.paths.markdown)
       },
       watcher: config.watcher,
       service: config.service,
       notifications: config.notifications,
       discovery: config.discovery,
       ai: config.ai
-    }));
-    
-    // Use JSON.stringify and then parse to ensure clean object
-    // Ensure all paths use proper path separators for the current platform
-    if (configToSave.paths) {
-      if (configToSave.paths.settings) {
-        configToSave.paths.settings = configToSave.paths.settings.split(/[\/\\]/).join(path.sep);
-      }
-      if (configToSave.paths.markdown) {
-        configToSave.paths.markdown = configToSave.paths.markdown.split(/[\/\\]/).join(path.sep);
-      }
+    };
+
+    // Normalize log file path if present
+    if (configToSave.service?.logFile) {
+      configToSave.service.logFile = path.normalize(configToSave.service.logFile);
     }
-    if (configToSave.service && configToSave.service.logFile) {
-      configToSave.service.logFile = configToSave.service.logFile.split(/[\/\\]/).join(path.sep);
-    }
-    
-    // Escape backslashes in Windows paths before stringifying to YAML
-    if (process.platform === 'win32') {
-      if (configToSave.paths) {
-        if (configToSave.paths.settings) {
-          configToSave.paths.settings = configToSave.paths.settings.replace(/\\/g, '\\\\');
-        }
-        if (configToSave.paths.markdown) {
-          configToSave.paths.markdown = configToSave.paths.markdown.replace(/\\/g, '\\\\');
-        }
-      }
-      if (configToSave.service && configToSave.service.logFile) {
-        configToSave.service.logFile = configToSave.service.logFile.replace(/\\/g, '\\\\');
-      }
-    }
-    
-    const configYaml = YAML.stringify(configToSave, { quotingType: '\"', lineWidth: 0 });
+
+    // Use double quotes for all strings to handle paths with special characters
+    const configYaml = YAML.stringify(configToSave, {
+      defaultStringType: 'QUOTE_DOUBLE',
+      lineWidth: 0
+    });
+
     await fs.writeFile(configPath, configYaml, 'utf8');
     return true;
   } catch (error) {
